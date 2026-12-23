@@ -103,23 +103,23 @@ jobs:
           print('DOWNLOADED',len(downloaded),list(downloaded.keys()),flush=True)
           if not downloaded: raise SystemExit(1)
           token=os.environ['GH_PAT']
-repo='/tmp/repo'
-url='https://x-access-token:'+token+'@github.com/anftm/history.git'
-subprocess.run(['git','clone','--filter=blob:none','--no-checkout',url,repo],check=True)
-subprocess.run(['git','-C',repo,'config','user.email','anftm@users.noreply.github.com'],check=True)
-subprocess.run(['git','-C',repo,'config','user.name','anftm'],check=True)
-idx='/tmp/idx_git'
-try: os.remove(idx)
-except: pass
-env=dict(os.environ, GIT_INDEX_FILE=idx)
-subprocess.run(['git','-C',repo,'read-tree','HEAD^{tree}'],env=env,check=True)
-for fn,path in downloaded.items():
-  sha=subprocess.check_output(['git','-C',repo,'hash-object','-w',path]).decode().strip()
-  subprocess.run(['git','-C',repo,'update-index','--add','--cacheinfo','100644,'+sha+','+fn],env=env,check=True)
-  print('BLOB',fn,sha,flush=True)
-tree=subprocess.check_output(['git','-C',repo,'write-tree','--missing-ok'],env=env).decode().strip()
-commit=subprocess.check_output(['git','-C',repo,'commit-tree',tree,'-p','HEAD','-m','Add %d verified books from Z-Library'%len(downloaded)]).decode().strip()
-print('COMMIT',commit,flush=True)
-subprocess.run(['git','-C',repo,'push','origin',commit+':refs/heads/main'],check=True)
-print('PUSHED',commit,flush=True)
+          repo='/tmp/repo'
+          url='https://x-access-token:'+token+'@github.com/anftm/history.git'
+          subprocess.run(['git','clone','--filter=blob:none','--no-checkout',url,repo],check=True)
+          subprocess.run(['git','-C',repo,'config','user.email','anftm@users.noreply.github.com'],check=True)
+          subprocess.run(['git','-C',repo,'config','user.name','anftm'],check=True)
+          idx='/tmp/idx_git'
+          try: os.remove(idx)
+          except: pass
+          env=dict(os.environ, GIT_INDEX_FILE=idx)
+          subprocess.run(['git','-C',repo,'read-tree','HEAD^{tree}'],env=env,check=True)
+          for fn,path in downloaded.items():
+            sha=subprocess.check_output(['git','-C',repo,'hash-object','-w',path]).decode().strip()
+            subprocess.run(['git','-C',repo,'update-index','--add','--cacheinfo','100644,'+sha+','+fn],env=env,check=True)
+            print('BLOB',fn,sha,flush=True)
+          tree=subprocess.check_output(['git','-C',repo,'write-tree','--missing-ok'],env=env).decode().strip()
+          commit=subprocess.check_output(['git','-C',repo,'commit-tree',tree,'-p','HEAD','-m','Add %d verified books from Z-Library'%len(downloaded)]).decode().strip()
+          print('COMMIT',commit,flush=True)
+          subprocess.run(['git','-C',repo,'push','origin',commit+':refs/heads/main'],check=True)
+          print('PUSHED',commit,flush=True)
           PY
