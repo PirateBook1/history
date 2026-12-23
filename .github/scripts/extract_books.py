@@ -97,7 +97,7 @@ def run(cmd):
         raise SystemExit(f'command failed: {cmd}')
 
 run('git status --short | head -50')
-run('git add -A')
+run('git add --sparse -A')
 run('git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Convert 15 split 7z archives into PDF books"')
 run('git push origin HEAD:main')
 print('DONE', flush=True)
