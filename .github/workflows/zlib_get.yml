@@ -17,7 +17,7 @@ jobs:
           GH_PAT: ${{ secrets.GH_PAT }}
         run: |
           python - <<'PY'
-          import os,re,json,base64,time,urllib.request
+          import os,re,json,base64,time,urllib.request,subprocess
           from playwright.sync_api import sync_playwright
 
           BOOKS=[
@@ -103,24 +103,23 @@ jobs:
           print('DOWNLOADED',len(downloaded),list(downloaded.keys()),flush=True)
           if not downloaded: raise SystemExit(1)
           token=os.environ['GH_PAT']
-          API='https://api.github.com'
-          def gh(method,path,data=None,timeout=300):
-            req=urllib.request.Request(API+path,data=json.dumps(data).encode() if data is not None else None,method=method,headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','Content-Type':'application/json','User-Agent':'anftm'})
-            with urllib.request.urlopen(req,timeout=timeout) as r:
-              return json.loads(r.read().decode())
-          ref=gh('GET','/repos/anftm/history/git/ref/heads/main')
-          base=ref['object']['sha']
-          bc=gh('GET','/repos/anftm/history/git/commits/'+base)
-          btree=bc['tree']['sha']
-          entries=[]
-          for fn,path in downloaded.items():
-            raw=open(path,'rb').read()
-            b64=base64.b64encode(raw).decode('ascii')
-            blob=gh('POST','/repos/anftm/history/git/blobs',{'content':b64,'encoding':'base64'})
-            entries.append({'path':fn,'mode':'100644','type':'blob','sha':blob['sha']})
-            print('BLOB',fn,blob['sha'],flush=True)
-          tree=gh('POST','/repos/anftm/history/git/trees',{'base_tree':btree,'tree':entries})
-          commit=gh('POST','/repos/anftm/history/git/commits',{'message':'Add %d verified books from Z-Library'%len(entries),'tree':tree['sha'],'parents':[base]})
-          gh('PATCH','/repos/anftm/history/git/refs/heads/main',{'sha':commit['sha'],'force':False})
-          print('COMMIT',commit['sha'],'FILES',len(entries),flush=True)
+repo='/tmp/repo'
+url='https://x-access-token:'+token+'@github.com/anftm/history.git'
+subprocess.run(['git','clone','--filter=blob:none','--no-checkout',url,repo],check=True)
+subprocess.run(['git','-C',repo,'config','user.email','anftm@users.noreply.github.com'],check=True)
+subprocess.run(['git','-C',repo,'config','user.name','anftm'],check=True)
+idx='/tmp/idx_git'
+try: os.remove(idx)
+except: pass
+env=dict(os.environ, GIT_INDEX_FILE=idx)
+subprocess.run(['git','-C',repo,'read-tree','HEAD^{tree}'],env=env,check=True)
+for fn,path in downloaded.items():
+  sha=subprocess.check_output(['git','-C',repo,'hash-object','-w',path]).decode().strip()
+  subprocess.run(['git','-C',repo,'update-index','--add','--cacheinfo','100644,'+sha+','+fn],env=env,check=True)
+  print('BLOB',fn,sha,flush=True)
+tree=subprocess.check_output(['git','-C',repo,'write-tree','--missing-ok'],env=env).decode().strip()
+commit=subprocess.check_output(['git','-C',repo,'commit-tree',tree,'-p','HEAD','-m','Add %d verified books from Z-Library'%len(downloaded)]).decode().strip()
+print('COMMIT',commit,flush=True)
+subprocess.run(['git','-C',repo,'push','origin',commit+':refs/heads/main'],check=True)
+print('PUSHED',commit,flush=True)
           PY
