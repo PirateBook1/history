@@ -28,17 +28,17 @@ jobs:
           for f in /tmp/in/*.7z; do 7z x -y -o/tmp/orig "$f" >/dev/null; done
           python3 -m pip install -q pymupdf pillow
           python3 - <<'PY'
-          import os,glob,io,time,subprocess,shutil,pymupdf
+          import os,glob,io,time,subprocess,pymupdf
           from PIL import Image,ImageFile
           ImageFile.LOAD_TRUNCATED_IMAGES=True
           LIMIT=99*1024*1024
           pdfs=sorted(glob.glob('/tmp/orig/*.pdf'))
           assert len(pdfs)==3, pdfs
           def presets(base):
-              if '内蒙' in base: return [(1.0,78),(1.0,74),(1.0,70)]
-              if '周恩来' in base: return [(0.8,70),(0.8,66),(0.8,62),(0.75,65)]
-              if '外交部' in base: return [(1.0,65),(1.0,61),(0.9,65),(0.8,65)]
-              return [(1.0,70),(0.8,65)]
+              if '内蒙' in base: return [(0.65,35,'box'),(0.65,30,'box'),(0.6,35,'box'),(0.6,30,'box'),(0.55,32,'box')]
+              if '周恩来' in base: return [(0.75,48,'box'),(0.75,45,'box'),(0.72,45,'box'),(0.7,45,'box'),(0.65,45,'box'),(0.6,40,'box')]
+              if '外交部' in base: return [(1.0,50,'none'),(1.0,45,'none'),(0.85,45,'box'),(0.8,45,'box'),(0.8,40,'box')]
+              return [(0.75,45,'box')]
           chosen=[]
           for src in pdfs:
               base=os.path.basename(src)
@@ -46,7 +46,7 @@ jobs:
               doc0=pymupdf.open(src); pages0=doc0.page_count; doc0.close()
               print('SRC',base,src_size,'pages',pages0,flush=True)
               ok=False
-              for scale,q in presets(base):
+              for scale,q,rsname in presets(base):
                   t=time.time()
                   doc=pymupdf.open(src)
                   n=0; skipped=0
@@ -60,12 +60,13 @@ jobs:
                           im=Image.open(io.BytesIO(info['image']))
                           if im.mode not in ('RGB','L'): im=im.convert('RGB')
                           if scale!=1.0:
-                              im=im.resize((max(1,int(im.width*scale)),max(1,int(im.height*scale))),Image.LANCZOS)
+                              rs=Image.Resampling.BOX if rsname=='box' else Image.Resampling.BILINEAR
+                              im=im.resize((max(1,int(im.width*scale)),max(1,int(im.height*scale))),rs)
                           bio=io.BytesIO()
                           im.save(bio,format='JPEG',quality=q,optimize=True)
                           doc.update_stream(xref,bio.getvalue())
                           n+=1
-                      except Exception:
+                      except Exception as e:
                           skipped+=1
                   out=os.path.join('/tmp/final',base)
                   doc.save(out,garbage=3,deflate=True)
@@ -73,7 +74,7 @@ jobs:
                   sz=os.path.getsize(out)
                   d=pymupdf.open(out); pc=d.page_count; d.close()
                   with open(out,'rb') as fh: hdr=fh.read(4)
-                  print('TRY',base,'scale',scale,'Q',q,'imgs',n,'skip',skipped,'size',sz,'pages',pc,'t',round(time.time()-t,1),flush=True)
+                  print('TRY',base,'scale',scale,'Q',q,'resample',rsname,'imgs',n,'skip',skipped,'size',sz,'pages',pc,'t',round(time.time()-t,1),flush=True)
                   if hdr==b'%PDF' and pc==pages0 and sz<LIMIT:
                       chosen.append((out,scale,q,sz,pc,n,skipped))
                       print('CHOSEN',base,scale,q,sz,flush=True)
