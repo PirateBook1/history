@@ -16,6 +16,7 @@ jobs:
         with:
           fetch-depth: 1
           filter: blob:none
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*.7z.*
             /.github/**
