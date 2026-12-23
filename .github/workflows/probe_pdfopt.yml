@@ -26,7 +26,7 @@ jobs:
           python3 - <<'PY'
           import glob,os,io,time,pymupdf
           from PIL import Image,ImageFile
-ImageFile.LOAD_TRUNCATED_IMAGES=True
+          ImageFile.LOAD_TRUNCATED_IMAGES=True
           pdfs=sorted(glob.glob('/tmp/orig/*.pdf'))
           for p in pdfs:
               doc=pymupdf.open(p); size=os.path.getsize(p)
