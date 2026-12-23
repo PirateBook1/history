@@ -1,0 +1,122 @@
+name: zlib get books
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  get:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright && playwright install chromium
+      - name: download and commit
+        env:
+          ZLIB_ACCTS: ${{ secrets.ZLIB_ACCTS }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          python - <<'PY'
+          import os,re,json,base64,time,urllib.request
+          from playwright.sync_api import sync_playwright
+
+          BOOKS=[
+            ('我的造反生涯——重庆涪陵忠实兵总负责人的回忆.pdf',67075376,'DMrzeQlxMd'),
+            ('天河风云.pdf',61194762,'9X6W975kOG'),
+            ('红水院——武汉水利电力学院文革纪实.pdf',12005776,'eOErB0w923'),
+            ('蓦然回首.pdf',11207501,'y29381bmXg'),
+            ('烈火·永生——怀念胡厚民.pdf',8610958,'3Oy5KqBKO9'),
+            ('赤子——武汉水利电力学院文革回忆.pdf',4862244,'eOE5NYljO3'),
+            ('文革五十年：毛泽东遗产和当代中国（上）.pdf',3614908,'y29gbaN6Xg'),
+            ('文革五十年：毛泽东遗产和当代中国（下）.pdf',3433089,'eXBqVdkmM3'),
+            ('奉献——我经历的无产阶级文化大革命.pdf',3029353,'vOe13dkxOn'),
+            ('我和武汉新公校.pdf',2807614,'yOWp0w7p2r'),
+            ('峥嵘岁月——回忆武汉百万雄师.pdf',2658721,'EOpE6l0B2N'),
+            ('机关——武汉市委机关文革回忆.pdf',1712406,'LMRl9ElpOD'),
+            ('重庆文革口述史——黄廉访谈录.pdf',846371,'zMxbD3VlON'),
+          ]
+          accounts=json.loads(os.environ['ZLIB_ACCTS'])
+          os.makedirs('/tmp/books',exist_ok=True)
+          downloaded={}
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+          with sync_playwright() as p:
+            br=p.chromium.launch(headless=True,args=['--no-sandbox','--disable-blink-features=AutomationControlled','--disable-dev-shm-usage'])
+            for ai,acct in enumerate(accounts):
+              if len(downloaded)>=len(BOOKS): break
+              email=acct['email']; pw=acct['pw']
+              ctx=None
+              try:
+                ctx=br.new_context(user_agent=UA,locale='en-US',viewport={'width':1366,'height':850},accept_downloads=True)
+                page=ctx.new_page()
+                page.add_init_script("Object.defineProperty(navigator,'webdriver',{get:()=>undefined});")
+                page.goto('https://z-lib.by/login',timeout=45000,wait_until='domcontentloaded')
+                page.wait_for_timeout(1200)
+                page.fill('input[name=email]',email)
+                page.fill('input[name=password]',pw)
+                page.press('input[name=password]','Enter')
+                page.wait_for_timeout(3500)
+                page.goto('https://z-lib.by/users/downloads',timeout=45000,wait_until='domcontentloaded')
+                page.wait_for_timeout(1500)
+                body=page.locator('body').inner_text()
+                m=re.search(r'(\d+)\s*/\s*(\d+)',body)
+                if (not m) or ('Downloads' not in body):
+                  print('LOGINFAIL',ai,email,'url',page.url,'body',body[:160].replace('\n',' '),flush=True)
+                  ctx.close(); continue
+                used,limit=int(m.group(1)),int(m.group(2))
+                print('ACCOUNT',ai,email,'quota',used,limit,flush=True)
+                if used>=limit:
+                  ctx.close(); continue
+                for fn,exp,did in BOOKS:
+                  if fn in downloaded: continue
+                  if used>=limit: break
+                  try:
+                    out='/tmp/books/'+fn
+                    with page.expect_download(timeout=180000) as di:
+                      page.goto('https://z-lib.by/dl/'+did,timeout=180000,wait_until='commit')
+                    d=di.value
+                    d.save_as(out)
+                    sz=os.path.getsize(out)
+                    with open(out,'rb') as fh: head=fh.read(4)
+                    if head!=b'%PDF' or sz!=exp:
+                      print('BAD',ai,email,fn,'size',sz,'head',head,'exp',exp,flush=True)
+                      try: os.remove(out)
+                      except: pass
+                      used+=1
+                      continue
+                    downloaded[fn]=out
+                    used+=1
+                    print('OK',fn,sz,flush=True)
+                  except Exception as e:
+                    print('DLERR',ai,email,fn,repr(e)[:220],flush=True)
+                    break
+                ctx.close()
+              except Exception as e:
+                print('ACCTERR',ai,email,repr(e)[:300],flush=True)
+                try:
+                  if ctx: ctx.close()
+                except: pass
+            br.close()
+          print('DOWNLOADED',len(downloaded),list(downloaded.keys()),flush=True)
+          if not downloaded: raise SystemExit(1)
+          token=os.environ['GH_PAT']
+          API='https://api.github.com'
+          def gh(method,path,data=None,timeout=300):
+            req=urllib.request.Request(API+path,data=json.dumps(data).encode() if data is not None else None,method=method,headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','Content-Type':'application/json','User-Agent':'anftm'})
+            with urllib.request.urlopen(req,timeout=timeout) as r:
+              return json.loads(r.read().decode())
+          ref=gh('GET','/repos/anftm/history/git/ref/heads/main')
+          base=ref['object']['sha']
+          bc=gh('GET','/repos/anftm/history/git/commits/'+base)
+          btree=bc['tree']['sha']
+          entries=[]
+          for fn,path in downloaded.items():
+            raw=open(path,'rb').read()
+            b64=base64.b64encode(raw).decode('ascii')
+            blob=gh('POST','/repos/anftm/history/git/blobs',{'content':b64,'encoding':'base64'})
+            entries.append({'path':fn,'mode':'100644','type':'blob','sha':blob['sha']})
+            print('BLOB',fn,blob['sha'],flush=True)
+          tree=gh('POST','/repos/anftm/history/git/trees',{'base_tree':btree,'tree':entries})
+          commit=gh('POST','/repos/anftm/history/git/commits',{'message':'Add %d verified books from Z-Library'%len(entries),'tree':tree['sha'],'parents':[base]})
+          gh('PATCH','/repos/anftm/history/git/refs/heads/main',{'sha':commit['sha'],'force':False})
+          print('COMMIT',commit['sha'],'FILES',len(entries),flush=True)
+          PY
