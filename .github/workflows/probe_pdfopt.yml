@@ -1,4 +1,4 @@
-name: probe pdfopt gray
+name: probe pdfopt3
 on: workflow_dispatch
 jobs:
   probe:
@@ -37,14 +37,17 @@ jobs:
                       if x not in seen: seen.add(x); xrefs.append(x)
               orig=sum(len(doc.extract_image(x)['image']) for x in xrefs)
               print('DOC',os.path.basename(p),'size',size,'pages',n,'nimg',len(xrefs),'imgtot',orig,flush=True)
-              combos=[(1.0,85),(1.0,75),(1.0,65),(1.0,55),(1.0,45),(1.0,35),(0.85,60),(0.85,50),(0.8,60),(0.8,50),(0.75,60),(0.75,50),(0.7,55),(0.7,45)]
-              for scale,q in combos:
+              combos=[('none',1.0,30),('none',1.0,20),('box',0.8,50),('box',0.8,40),('box',0.8,30),('box',0.75,50),('box',0.75,40),('box',0.75,30),('box',0.7,50),('box',0.7,40),('box',0.7,30),('box',0.65,40),('box',0.65,30),('box',0.6,40),('bilinear',0.75,45),('bilinear',0.75,35)]
+              for rname,scale,q in combos:
                   s=0
                   for x in xrefs:
-                      info=doc.extract_image(x); im=Image.open(io.BytesIO(info['image'])).convert('L')
-                      if scale!=1.0: im=im.resize((max(1,int(im.width*scale)),max(1,int(im.height*scale))),Image.LANCZOS)
+                      info=doc.extract_image(x); im=Image.open(io.BytesIO(info['image']))
+                      if im.mode not in ('RGB','L'): im=im.convert('RGB')
+                      if scale!=1.0:
+                          rs=Image.Resampling.BOX if rname=='box' else Image.Resampling.BILINEAR
+                          im=im.resize((max(1,int(im.width*scale)),max(1,int(im.height*scale))),rs)
                       bio=io.BytesIO(); im.save(bio,format='JPEG',quality=q,optimize=True); s+=len(bio.getvalue())
                   est=size*s/orig
-                  print('  GRAY S',scale,'Q',q,'ratio',round(s/orig,3),'estMiB',round(est/1048576,1),flush=True)
+                  print('  ',rname,'S',scale,'Q',q,'ratio',round(s/orig,3),'estMiB',round(est/1048576,1),flush=True)
               doc.close()
           PY
