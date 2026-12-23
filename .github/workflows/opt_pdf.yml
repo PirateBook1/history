@@ -1,0 +1,109 @@
+name: optimize large pdfs
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  opt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: download optimize commit
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          set -e
+          mkdir -p /tmp/in /tmp/orig /tmp/final
+          python3 - <<'PY'
+          import urllib.request,urllib.parse,os
+          commit='97c4e0a894d067e0e805b27db3e0c55a3ef385d3'
+          files=[('内蒙文革风雷——一位造反派领袖的口述史.7z',83947054),('周恩来年谱  1949-1976  下.7z',96666476),('外交部文革纪实.7z',90883779)]
+          for fn,exp in files:
+              url='https://raw.githubusercontent.com/anftm/history/'+commit+'/'+urllib.parse.quote(fn)
+              out='/tmp/in/'+fn
+              urllib.request.urlretrieve(url,out)
+              assert os.path.getsize(out)==exp
+          PY
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full >/dev/null
+          for f in /tmp/in/*.7z; do 7z x -y -o/tmp/orig "$f" >/dev/null; done
+          python3 -m pip install -q pymupdf pillow
+          python3 - <<'PY'
+          import os,glob,io,time,subprocess,shutil,pymupdf
+          from PIL import Image,ImageFile
+          ImageFile.LOAD_TRUNCATED_IMAGES=True
+          LIMIT=99*1024*1024
+          pdfs=sorted(glob.glob('/tmp/orig/*.pdf'))
+          assert len(pdfs)==3, pdfs
+          def presets(base):
+              if '内蒙' in base: return [(1.0,78),(1.0,74),(1.0,70)]
+              if '周恩来' in base: return [(0.8,70),(0.8,66),(0.8,62),(0.75,65)]
+              if '外交部' in base: return [(1.0,65),(1.0,61),(0.9,65),(0.8,65)]
+              return [(1.0,70),(0.8,65)]
+          chosen=[]
+          for src in pdfs:
+              base=os.path.basename(src)
+              src_size=os.path.getsize(src)
+              doc0=pymupdf.open(src); pages0=doc0.page_count; doc0.close()
+              print('SRC',base,src_size,'pages',pages0,flush=True)
+              ok=False
+              for scale,q in presets(base):
+                  t=time.time()
+                  doc=pymupdf.open(src)
+                  n=0; skipped=0
+                  for xref in range(1,doc.xref_length()):
+                      if doc.xref_get_key(xref,'Subtype')[1]!='/Image': continue
+                      filt=doc.xref_get_key(xref,'Filter')[1]
+                      if 'DCTDecode' not in filt:
+                          skipped+=1; continue
+                      try:
+                          info=doc.extract_image(xref)
+                          im=Image.open(io.BytesIO(info['image']))
+                          if im.mode not in ('RGB','L'): im=im.convert('RGB')
+                          if scale!=1.0:
+                              im=im.resize((max(1,int(im.width*scale)),max(1,int(im.height*scale))),Image.LANCZOS)
+                          bio=io.BytesIO()
+                          im.save(bio,format='JPEG',quality=q,optimize=True)
+                          doc.update_stream(xref,bio.getvalue())
+                          n+=1
+                      except Exception:
+                          skipped+=1
+                  out=os.path.join('/tmp/final',base)
+                  doc.save(out,garbage=3,deflate=True)
+                  doc.close()
+                  sz=os.path.getsize(out)
+                  d=pymupdf.open(out); pc=d.page_count; d.close()
+                  with open(out,'rb') as fh: hdr=fh.read(4)
+                  print('TRY',base,'scale',scale,'Q',q,'imgs',n,'skip',skipped,'size',sz,'pages',pc,'t',round(time.time()-t,1),flush=True)
+                  if hdr==b'%PDF' and pc==pages0 and sz<LIMIT:
+                      chosen.append((out,scale,q,sz,pc,n,skipped))
+                      print('CHOSEN',base,scale,q,sz,flush=True)
+                      ok=True; break
+                  if os.path.exists(out): os.remove(out)
+              if not ok: raise SystemExit('FAILED '+base)
+          print('CHOSEN_ALL',[(os.path.basename(a),s,q,sz,pc) for a,s,q,sz,pc,n,k in chosen],flush=True)
+          token=os.environ['GH_PAT']
+          repo='/tmp/repo'
+          url='https://x-access-token:'+token+'@github.com/anftm/history.git'
+          subprocess.run(['git','clone','--filter=blob:none','--no-checkout',url,repo],check=True)
+          for k,v in [('user.email','anftm@users.noreply.github.com'),('user.name','anftm')]:
+              subprocess.run(['git','-C',repo,'config',k,v],check=True)
+          idx='/tmp/idx'
+          env=dict(os.environ, GIT_INDEX_FILE=idx)
+          subprocess.run(['git','-C',repo,'read-tree','HEAD^{tree}'],env=env,check=True)
+          tracked=subprocess.check_output(['git','-C',repo,'ls-files'],env=env).decode().splitlines()
+          for p in tracked:
+              if p.startswith('.github/'):
+                  subprocess.run(['git','-C',repo,'update-index','--force-remove',p],env=env,check=False)
+          for fn in ['内蒙文革风雷——一位造反派领袖的口述史（1）.pdf','内蒙文革风雷——一位造反派领袖的口述史（2）.pdf','周恩来年谱  1949-1976  下（1）.pdf','周恩来年谱  1949-1976  下（2）.pdf','外交部文革纪实（1）.pdf','外交部文革纪实（2）.pdf']:
+              subprocess.run(['git','-C',repo,'update-index','--force-remove',fn],env=env,check=False)
+          for out,scale,q,sz,pc,n,k in chosen:
+              name=os.path.basename(out)
+              sha=subprocess.check_output(['git','-C',repo,'hash-object','-w',out]).decode().strip()
+              subprocess.run(['git','-C',repo,'update-index','--add','--cacheinfo','100644,'+sha+','+name],env=env,check=True)
+              print('ADD',name,sha,flush=True)
+          tree=subprocess.check_output(['git','-C',repo,'write-tree','--missing-ok'],env=env).decode().strip()
+          commit=subprocess.check_output(['git','-C',repo,'commit-tree',tree,'-p','HEAD','-m','Optimize 3 large books as single-volume PDFs']).decode().strip()
+          print('COMMIT',commit,flush=True)
+          subprocess.run(['git','-C',repo,'push','origin',commit+':refs/heads/main'],check=True)
+          print('PUSHED',commit,flush=True)
+          PY
