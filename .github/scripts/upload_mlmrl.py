@@ -414,7 +414,7 @@ print('dataset head sha', info.sha, flush=True)
 
 def list_existing(category):
     try:
-        items = api.list_repo_tree(REPO, path_in_repo=category, repo_type='dataset', recursive=False, token=TOKEN)
+        items = list(api.list_repo_tree(REPO, path_in_repo=category, repo_type='dataset', recursive=False, token=TOKEN))
     except Exception as e:
         s = str(e).lower()
         if '404' in s or 'not found' in s or 'does not exist' in s or 'remoteentrynotfound' in s:
