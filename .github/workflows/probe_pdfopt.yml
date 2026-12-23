@@ -1,4 +1,4 @@
-name: probe pdf opt
+name: probe pdfopt2
 on: workflow_dispatch
 jobs:
   probe:
@@ -24,46 +24,28 @@ jobs:
           for f in /tmp/in/*.7z; do 7z x -y -o/tmp/orig "$f" >/dev/null; done
           python3 -m pip install -q pymupdf pillow
           python3 - <<'PY'
-          import glob,os,io,time,pymupdf
+          import glob,os,io,pymupdf
           from PIL import Image,ImageFile
           ImageFile.LOAD_TRUNCATED_IMAGES=True
-          pdfs=sorted(glob.glob('/tmp/orig/*.pdf'))
-          for p in pdfs:
-              doc=pymupdf.open(p); size=os.path.getsize(p)
+          for p in sorted(glob.glob('/tmp/orig/*.pdf')):
+              doc=pymupdf.open(p); size=os.path.getsize(p); n=doc.page_count
+              idxs=[int(i*(n-1)/7) for i in range(8)]
               xrefs=[]; seen=set()
-              for pi in range(min(80,doc.page_count)):
+              for pi in idxs:
                   for im in doc[pi].get_images(full=True):
                       x=im[0]
-                      if x not in seen:
-                          seen.add(x); xrefs.append(x)
-                      if len(xrefs)>=8: break
-                  if len(xrefs)>=8: break
-              orig=[]; dims=None; modes={}
-              for x in xrefs:
-                  info=doc.extract_image(x); orig.append(len(info['image']))
-                  im=Image.open(io.BytesIO(info['image']))
-                  modes[im.mode]=modes.get(im.mode,0)+1
-                  if dims is None: dims=(im.width,im.height)
-              tot=sum(orig); print('DOC',os.path.basename(p),'size',size,'pages',doc.page_count,'sample',len(xrefs),'imgtot',tot,'dims',dims,'modes',modes,flush=True)
-              # quality only
-              for q in [80,70,60,50,40]:
+                      if x not in seen: seen.add(x); xrefs.append(x)
+              orig=sum(len(doc.extract_image(x)['image']) for x in xrefs)
+              print('DOC',os.path.basename(p),'size',size,'pages',n,'samplepages',idxs,'nimg',len(xrefs),'imgtot',orig,flush=True)
+              combos=[(1.0,60),(1.0,50),(0.85,70),(0.85,60),(0.8,70),(0.8,65),(0.8,60),(0.75,70),(0.75,65),(0.75,60),(0.7,65),(0.7,60),(0.65,60)]
+              for scale,q in combos:
                   s=0
                   for x in xrefs:
                       info=doc.extract_image(x); im=Image.open(io.BytesIO(info['image']))
                       if im.mode not in ('RGB','L'): im=im.convert('RGB')
+                      if scale!=1.0: im=im.resize((max(1,int(im.width*scale)),max(1,int(im.height*scale))),Image.LANCZOS)
                       bio=io.BytesIO(); im.save(bio,format='JPEG',quality=q,optimize=True); s+=len(bio.getvalue())
-                  est=size*s/tot
-                  print('  Q',q,'ratio',round(s/tot,3),'estMB',round(est/1048576,1),flush=True)
-              # downscale+quality
-              for scale in [0.8,0.75,0.7]:
-                  for q in [75,65]:
-                      s=0
-                      for x in xrefs:
-                          info=doc.extract_image(x); im=Image.open(io.BytesIO(info['image']))
-                          if im.mode not in ('RGB','L'): im=im.convert('RGB')
-                          im2=im.resize((max(1,int(im.width*scale)),max(1,int(im.height*scale))),Image.LANCZOS)
-                          bio=io.BytesIO(); im2.save(bio,format='JPEG',quality=q,optimize=True); s+=len(bio.getvalue())
-                      est=size*s/tot
-                      print('  SCALE',scale,'Q',q,'ratio',round(s/tot,3),'estMB',round(est/1048576,1),flush=True)
+                  est=size*s/orig
+                  print('  S',scale,'Q',q,'ratio',round(s/orig,3),'estMiB',round(est/1048576,1),flush=True)
               doc.close()
           PY
