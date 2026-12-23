@@ -72,7 +72,11 @@ jobs:
                   try:
                     out='/tmp/books/'+fn
                     with page.expect_download(timeout=180000) as di:
-                      page.goto('https://z-lib.by/dl/'+did,timeout=180000,wait_until='commit')
+                      try:
+                        page.goto('https://z-lib.by/dl/'+did,timeout=180000,wait_until='commit')
+                      except Exception as ge:
+                        if 'Download is starting' not in str(ge):
+                          raise
                     d=di.value
                     d.save_as(out)
                     sz=os.path.getsize(out)
