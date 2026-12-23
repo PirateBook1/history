@@ -1,0 +1,36 @@
+name: Extract split archives to PDF books
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout repository (sparse, only split archives + workflow)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            /*.7z.*
+            /.github/**
+            README.md
+
+      - name: Install 7z and PyMuPDF
+        run: |
+          if ! command -v 7z >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq p7zip-full
+          fi
+          7z | head -3
+          python3 -m pip install --quiet --disable-pip-version-check pymupdf
+
+      - name: Extract and split PDFs, commit and push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/scripts/extract_books.py
