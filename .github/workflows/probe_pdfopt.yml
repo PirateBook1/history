@@ -25,7 +25,8 @@ jobs:
           python3 -m pip install -q pymupdf pillow
           python3 - <<'PY'
           import glob,os,io,time,pymupdf
-          from PIL import Image
+          from PIL import Image,ImageFile
+ImageFile.LOAD_TRUNCATED_IMAGES=True
           pdfs=sorted(glob.glob('/tmp/orig/*.pdf'))
           for p in pdfs:
               doc=pymupdf.open(p); size=os.path.getsize(p)
@@ -35,8 +36,8 @@ jobs:
                       x=im[0]
                       if x not in seen:
                           seen.add(x); xrefs.append(x)
-                      if len(xrefs)>=12: break
-                  if len(xrefs)>=12: break
+                      if len(xrefs)>=8: break
+                  if len(xrefs)>=8: break
               orig=[]; dims=None; modes={}
               for x in xrefs:
                   info=doc.extract_image(x); orig.append(len(info['image']))
@@ -45,7 +46,7 @@ jobs:
                   if dims is None: dims=(im.width,im.height)
               tot=sum(orig); print('DOC',os.path.basename(p),'size',size,'pages',doc.page_count,'sample',len(xrefs),'imgtot',tot,'dims',dims,'modes',modes,flush=True)
               # quality only
-              for q in [85,75,65,55,45]:
+              for q in [80,70,60,50,40]:
                   s=0
                   for x in xrefs:
                       info=doc.extract_image(x); im=Image.open(io.BytesIO(info['image']))
@@ -54,8 +55,8 @@ jobs:
                   est=size*s/tot
                   print('  Q',q,'ratio',round(s/tot,3),'estMB',round(est/1048576,1),flush=True)
               # downscale+quality
-              for scale in [0.85,0.8,0.75,0.7]:
-                  for q in [80,70,60]:
+              for scale in [0.8,0.75,0.7]:
+                  for q in [75,65]:
                       s=0
                       for x in xrefs:
                           info=doc.extract_image(x); im=Image.open(io.BytesIO(info['image']))
