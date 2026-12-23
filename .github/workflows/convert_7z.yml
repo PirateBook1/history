@@ -1,0 +1,65 @@
+name: convert 7z books
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: download extract commit
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          set -e
+          export GH_PAT="$GH_PAT"
+          mkdir -p /tmp/in /tmp/out
+          python3 - <<'PY'
+          import urllib.request,urllib.parse,os
+          files=[('内蒙文革风雷——一位造反派领袖的口述史.7z',83947054),('周恩来年谱  1949-1976  下.7z',96666476),('外交部文革纪实.7z',90883779)]
+          for fn,exp in files:
+              url='https://raw.githubusercontent.com/anftm/history/main/'+urllib.parse.quote(fn)
+              out='/tmp/in/'+fn
+              urllib.request.urlretrieve(url,out)
+              sz=os.path.getsize(out)
+              print('DOWNLOAD',fn,sz,flush=True)
+              assert sz==exp,(fn,sz,exp)
+          PY
+          if ! command -v 7z >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full; fi
+          7z x -y -o/tmp/out '/tmp/in/内蒙文革风雷——一位造反派领袖的口述史.7z'
+          7z x -y -o/tmp/out '/tmp/in/周恩来年谱  1949-1976  下.7z'
+          7z x -y -o/tmp/out '/tmp/in/外交部文革纪实.7z'
+          python3 - <<'PY'
+          import os,glob,subprocess
+          files=[f for f in glob.glob('/tmp/out/**/*',recursive=True) if os.path.isfile(f)]
+          print('EXTRACTED',files,flush=True)
+          pdfs=[f for f in files if f.lower().endswith('.pdf')]
+          other=[f for f in files if not f.lower().endswith('.pdf')]
+          assert len(pdfs)==3, len(pdfs)
+          assert not other, other
+          for f in pdfs:
+              with open(f,'rb') as fh: assert fh.read(4)==b'%PDF', f
+              print('PDF',os.path.basename(f),os.path.getsize(f),flush=True)
+          token=os.environ['GH_PAT']
+          repo='/tmp/repo'
+          url='https://x-access-token:'+token+'@github.com/anftm/history.git'
+          subprocess.run(['git','clone','--filter=blob:none','--no-checkout',url,repo],check=True)
+          for k,v in [('user.email','anftm@users.noreply.github.com'),('user.name','anftm')]:
+              subprocess.run(['git','-C',repo,'config',k,v],check=True)
+          idx='/tmp/idx'
+          env=dict(os.environ, GIT_INDEX_FILE=idx)
+          subprocess.run(['git','-C',repo,'read-tree','HEAD^{tree}'],env=env,check=True)
+          subprocess.run(['git','-C',repo,'update-index','--force-remove','.github/workflows/convert_7z.yml'],env=env,check=False)
+          for fn in ['内蒙文革风雷——一位造反派领袖的口述史.7z','周恩来年谱  1949-1976  下.7z','外交部文革纪实.7z']:
+              subprocess.run(['git','-C',repo,'update-index','--force-remove',fn],env=env,check=False)
+          for f in pdfs:
+              name=os.path.basename(f)
+              sha=subprocess.check_output(['git','-C',repo,'hash-object','-w',f]).decode().strip()
+              subprocess.run(['git','-C',repo,'update-index','--add','--cacheinfo','100644,'+sha+','+name],env=env,check=True)
+              print('ADD',name,sha,flush=True)
+          tree=subprocess.check_output(['git','-C',repo,'write-tree','--missing-ok'],env=env).decode().strip()
+          commit=subprocess.check_output(['git','-C',repo,'commit-tree',tree,'-p','HEAD','-m','Convert 3 standalone 7z books to PDF']).decode().strip()
+          print('COMMIT',commit,flush=True)
+          subprocess.run(['git','-C',repo,'push','origin',commit+':refs/heads/main'],check=True)
+          print('PUSHED',commit,flush=True)
+          PY
