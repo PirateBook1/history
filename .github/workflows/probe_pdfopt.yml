@@ -1,0 +1,68 @@
+name: probe pdf opt
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: probe
+        run: |
+          set -e
+          mkdir -p /tmp/in /tmp/orig
+          python3 - <<'PY'
+          import urllib.request,urllib.parse,os
+          commit='97c4e0a894d067e0e805b27db3e0c55a3ef385d3'
+          files=[('内蒙文革风雷——一位造反派领袖的口述史.7z',83947054),('周恩来年谱  1949-1976  下.7z',96666476),('外交部文革纪实.7z',90883779)]
+          for fn,exp in files:
+              url='https://raw.githubusercontent.com/anftm/history/'+commit+'/'+urllib.parse.quote(fn)
+              out='/tmp/in/'+fn
+              urllib.request.urlretrieve(url,out)
+              assert os.path.getsize(out)==exp
+          PY
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full >/dev/null
+          for f in /tmp/in/*.7z; do 7z x -y -o/tmp/orig "$f" >/dev/null; done
+          python3 -m pip install -q pymupdf pillow
+          python3 - <<'PY'
+          import glob,os,io,time,pymupdf
+          from PIL import Image
+          pdfs=sorted(glob.glob('/tmp/orig/*.pdf'))
+          for p in pdfs:
+              doc=pymupdf.open(p); size=os.path.getsize(p)
+              xrefs=[]; seen=set()
+              for pi in range(min(80,doc.page_count)):
+                  for im in doc[pi].get_images(full=True):
+                      x=im[0]
+                      if x not in seen:
+                          seen.add(x); xrefs.append(x)
+                      if len(xrefs)>=12: break
+                  if len(xrefs)>=12: break
+              orig=[]; dims=None; modes={}
+              for x in xrefs:
+                  info=doc.extract_image(x); orig.append(len(info['image']))
+                  im=Image.open(io.BytesIO(info['image']))
+                  modes[im.mode]=modes.get(im.mode,0)+1
+                  if dims is None: dims=(im.width,im.height)
+              tot=sum(orig); print('DOC',os.path.basename(p),'size',size,'pages',doc.page_count,'sample',len(xrefs),'imgtot',tot,'dims',dims,'modes',modes,flush=True)
+              # quality only
+              for q in [85,75,65,55,45]:
+                  s=0
+                  for x in xrefs:
+                      info=doc.extract_image(x); im=Image.open(io.BytesIO(info['image']))
+                      if im.mode not in ('RGB','L'): im=im.convert('RGB')
+                      bio=io.BytesIO(); im.save(bio,format='JPEG',quality=q,optimize=True); s+=len(bio.getvalue())
+                  est=size*s/tot
+                  print('  Q',q,'ratio',round(s/tot,3),'estMB',round(est/1048576,1),flush=True)
+              # downscale+quality
+              for scale in [0.85,0.8,0.75,0.7]:
+                  for q in [80,70,60]:
+                      s=0
+                      for x in xrefs:
+                          info=doc.extract_image(x); im=Image.open(io.BytesIO(info['image']))
+                          if im.mode not in ('RGB','L'): im=im.convert('RGB')
+                          im2=im.resize((max(1,int(im.width*scale)),max(1,int(im.height*scale))),Image.LANCZOS)
+                          bio=io.BytesIO(); im2.save(bio,format='JPEG',quality=q,optimize=True); s+=len(bio.getvalue())
+                      est=size*s/tot
+                      print('  SCALE',scale,'Q',q,'ratio',round(s/tot,3),'estMB',round(est/1048576,1),flush=True)
+              doc.close()
+          PY
